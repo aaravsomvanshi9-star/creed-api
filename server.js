@@ -1,11 +1,16 @@
 const express = require('express');
-const cors = require('cors');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// ─── Middleware ───────────────────────────────────────────────────────────────
-app.use(cors({ origin: '*' }));
+// ─── Explicit CORS for all origins (needed for file:// and any domain) ────────
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') return res.sendStatus(200);
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
 
 // ─── Health check ─────────────────────────────────────────────────────────────
@@ -14,10 +19,9 @@ app.get('/', (req, res) => {
 });
 
 // ─── Anthropic proxy ──────────────────────────────────────────────────────────
-// POST /api/claude  { messages: [...], system: "..." }
 app.post('/api/claude', async (req, res) => {
   const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return res.status(500).json({ error: 'ANTHROPIC_API_KEY not configured on server' });
+  if (!key) return res.status(500).json({ error: 'ANTHROPIC_API_KEY not set on server' });
 
   const { messages, system, max_tokens = 1500 } = req.body;
   if (!messages) return res.status(400).json({ error: 'messages required' });
@@ -38,24 +42,24 @@ app.post('/api/claude', async (req, res) => {
       }),
     });
 
+    const data = await response.json();
+
     if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      return res.status(response.status).json({ error: err.error?.message || 'Anthropic API error' });
+      console.error('Anthropic error:', JSON.stringify(data));
+      return res.status(response.status).json({ error: data.error?.message || 'Anthropic API error' });
     }
 
-    const data = await response.json();
     res.json({ text: data.content?.[0]?.text || '' });
   } catch (e) {
-    console.error('Anthropic error:', e);
+    console.error('Claude route error:', e);
     res.status(500).json({ error: e.message });
   }
 });
 
 // ─── Sora / OpenAI proxy ──────────────────────────────────────────────────────
-// POST /api/sora/create  { prompt, size, seconds }
 app.post('/api/sora/create', async (req, res) => {
   const key = process.env.OPENAI_API_KEY;
-  if (!key) return res.status(500).json({ error: 'OPENAI_API_KEY not configured on server' });
+  if (!key) return res.status(500).json({ error: 'OPENAI_API_KEY not set on server' });
 
   const { prompt, size = '480p', seconds = 5 } = req.body;
   if (!prompt) return res.status(400).json({ error: 'prompt required' });
@@ -70,12 +74,12 @@ app.post('/api/sora/create', async (req, res) => {
       body: JSON.stringify({ model: 'sora-2', prompt, size, seconds, n: 1 }),
     });
 
+    const data = await response.json();
     if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      return res.status(response.status).json({ error: err.error?.message || 'Sora API error' });
+      console.error('Sora error:', JSON.stringify(data));
+      return res.status(response.status).json({ error: data.error?.message || 'Sora API error' });
     }
 
-    const data = await response.json();
     res.json(data);
   } catch (e) {
     console.error('Sora create error:', e);
@@ -83,22 +87,20 @@ app.post('/api/sora/create', async (req, res) => {
   }
 });
 
-// GET /api/sora/poll/:jobId
 app.get('/api/sora/poll/:jobId', async (req, res) => {
   const key = process.env.OPENAI_API_KEY;
-  if (!key) return res.status(500).json({ error: 'OPENAI_API_KEY not configured on server' });
+  if (!key) return res.status(500).json({ error: 'OPENAI_API_KEY not set on server' });
 
   try {
     const response = await fetch(`https://api.openai.com/v1/videos/${req.params.jobId}`, {
       headers: { 'Authorization': `Bearer ${key}` },
     });
 
+    const data = await response.json();
     if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      return res.status(response.status).json({ error: err.error?.message || 'Poll error' });
+      return res.status(response.status).json({ error: data.error?.message || 'Poll error' });
     }
 
-    const data = await response.json();
     res.json(data);
   } catch (e) {
     console.error('Sora poll error:', e);
